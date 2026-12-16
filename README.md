@@ -1,4 +1,4 @@
-# 🏥 Clinexa Backend
+# 🏥 Clinexa - A Healthcare and Appointment Booking System
 
 <p align="center">
 
@@ -13,7 +13,7 @@
 
 </p>
 
-A scalable healthcare appointment management backend built using **FastAPI**, **PostgreSQL**, **Redis**, and **Celery**. Clinexa provides secure authentication, appointment scheduling, doctor availability management, background task processing, Redis caching, and automated email notifications following production-ready backend practices.
+A scalable healthcare appointment management System built using **Reactjs**, **FastAPI**, **PostgreSQL**, **Redis**, and **Celery**. Clinexa provides secure authentication, appointment scheduling, doctor availability management, background task processing, Redis caching, and automated email notifications following production-ready backend practices.
 
 ---
 
