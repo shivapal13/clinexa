@@ -37,10 +37,14 @@ class PaginationResponse(BaseModel):
 
 class PatientAppointmentsResponse(BaseModel):
     doctor_id: int
+    doctor_name: str | None = None
+    specialisation: str | None = None
+    hospital_name: str | None = None
     appointment_id: int
     appointment_date: date
     appointment_time: time
     medical_service: str
+    reason: str | None = None
     status: str
 
     class Config:
@@ -56,6 +60,7 @@ class PatientAppointmentListResponse(PaginationResponse):
 
 class DoctorAppointmentsResponse(BaseModel):
     patient_id: int
+    patient_name: str | None = None
     appointment_id: int
     appointment_date: date
     appointment_time: time

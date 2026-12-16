@@ -48,6 +48,7 @@ class DoctorProfileUpdate(BaseModel):
 
 class DoctorSearchResponse(BaseModel):
     doctor_id: int
+    doctor_name: str | None = None
     specialisation: str
     experience: int
     fees: float

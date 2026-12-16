@@ -73,3 +73,8 @@ def LoginUser(
 
     access_token = security.create_access_token(data={"user_id": user_data.id})
     return {"access_token": access_token, "token_type": "bearer"}
+
+
+@router.get("/me", status_code=status.HTTP_200_OK, response_model=userSchema.UserResponse)
+def GetCurrentUserProfile(current_user=Depends(security.get_current_user)):
+    return current_user

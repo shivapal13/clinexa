@@ -12,7 +12,7 @@ import logging
 from app.core.enums import AppointmentStatus
 from app.services.slot_generation import get_available_slots
 from app.services import redis_service
-from app.tasks.email_tasks import send_confirmation_email
+from app.tasks.email_tasks import send_confirmation_email, send_status_update_email
 
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
 
@@ -146,6 +146,58 @@ def CreateAppointments(
     return new_appointment
 
 
+def _serialize_patient_appointment(
+    appt: appointment_model.Appointment,
+    doc: doctor_model.Doctor | None,
+    doc_user: user.User | None,
+) -> dict:
+    return {
+        "doctor_id": appt.doctor_id,
+        "doctor_name": doc_user.name if doc_user else None,
+        "specialisation": doc.specialisation if doc else None,
+        "hospital_name": doc.hospital_name if doc else None,
+        "appointment_id": appt.appointment_id,
+        "appointment_date": appt.appointment_date,
+        "appointment_time": appt.appointment_time,
+        "medical_service": appt.medical_service,
+        "reason": appt.reason,
+        "status": appt.status,
+    }
+
+
+def _queue_status_email(
+    db: Session,
+    appointment: appointment_model.Appointment,
+    doctor_name: str,
+    new_status: str,
+):
+    try:
+        patient = (
+            db.query(patient_model.Patient)
+            .filter(patient_model.Patient.patient_id == appointment.patient_id)
+            .first()
+        )
+        patient_user = (
+            db.query(user.User).filter(user.User.id == patient.user_id).first()
+            if patient
+            else None
+        )
+        if patient_user:
+            send_status_update_email.delay(
+                email=patient_user.email,
+                patient_name=patient_user.name,
+                doctor_name=doctor_name,
+                new_status=new_status,
+                appointment_date=str(appointment.appointment_date),
+                appointment_time=str(appointment.appointment_time),
+            )
+    except Exception:
+        logger.exception(
+            "Could not queue status email for appointment %s",
+            appointment.appointment_id,
+        )
+
+
 # ---------------------------------------------------------------------------
 # GET /appointments/patient  — paginated list for a patient
 # ---------------------------------------------------------------------------
@@ -172,8 +224,14 @@ def GetPatientAppointments(
     if patient_profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient profile not found")
 
-    query = db.query(appointment_model.Appointment).filter(
-        appointment_model.Appointment.patient_id == patient_profile.patient_id
+    query = (
+        db.query(appointment_model.Appointment, doctor_model.Doctor, user.User)
+        .outerjoin(
+            doctor_model.Doctor,
+            appointment_model.Appointment.doctor_id == doctor_model.Doctor.doctor_id,
+        )
+        .outerjoin(user.User, doctor_model.Doctor.user_id == user.User.id)
+        .filter(appointment_model.Appointment.patient_id == patient_profile.patient_id)
     )
     today = _today_ist()
 
@@ -191,7 +249,7 @@ def GetPatientAppointments(
 
     total = query.count()
     offset = (page - 1) * page_size
-    appointments = (
+    rows = (
         query.order_by(
             appointment_model.Appointment.appointment_date.desc(),
             appointment_model.Appointment.appointment_time.desc(),
@@ -207,7 +265,10 @@ def GetPatientAppointments(
         "page": page,
         "page_size": page_size,
         "total_pages": total_pages,
-        "appointments": appointments,
+        "appointments": [
+            _serialize_patient_appointment(appt, doc, doc_user)
+            for appt, doc, doc_user in rows
+        ],
     }
 
 
@@ -235,20 +296,26 @@ def GetPatientAppointmentById(
     if patient_profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient profile not found")
 
-    appointment = (
-        db.query(appointment_model.Appointment)
+    row = (
+        db.query(appointment_model.Appointment, doctor_model.Doctor, user.User)
+        .outerjoin(
+            doctor_model.Doctor,
+            appointment_model.Appointment.doctor_id == doctor_model.Doctor.doctor_id,
+        )
+        .outerjoin(user.User, doctor_model.Doctor.user_id == user.User.id)
         .filter(
             appointment_model.Appointment.patient_id == patient_profile.patient_id,
             appointment_model.Appointment.appointment_id == appointment_id,
         )
         .first()
     )
-    if appointment is None:
+    if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found"
         )
 
-    return appointment
+    appt, doc, doc_user = row
+    return _serialize_patient_appointment(appt, doc, doc_user)
 
 
 # ---------------------------------------------------------------------------
@@ -427,8 +494,14 @@ def GetDoctorAppointments(
     if doctor_profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Doctor profile not found")
 
-    query = db.query(appointment_model.Appointment).filter(
-        appointment_model.Appointment.doctor_id == doctor_profile.doctor_id
+    query = (
+        db.query(appointment_model.Appointment, patient_model.Patient, user.User)
+        .outerjoin(
+            patient_model.Patient,
+            appointment_model.Appointment.patient_id == patient_model.Patient.patient_id,
+        )
+        .outerjoin(user.User, patient_model.Patient.user_id == user.User.id)
+        .filter(appointment_model.Appointment.doctor_id == doctor_profile.doctor_id)
     )
 
     if appt_status:
@@ -441,7 +514,7 @@ def GetDoctorAppointments(
 
     total = query.count()
     offset = (page - 1) * page_size
-    appointments = (
+    rows = (
         query.order_by(
             appointment_model.Appointment.appointment_date.desc(),
             appointment_model.Appointment.appointment_time.desc(),
@@ -457,7 +530,19 @@ def GetDoctorAppointments(
         "page": page,
         "page_size": page_size,
         "total_pages": total_pages,
-        "appointments": appointments,
+        "appointments": [
+            {
+                "patient_id": appt.patient_id,
+                "patient_name": patient_user.name if patient_user else None,
+                "appointment_id": appt.appointment_id,
+                "appointment_date": appt.appointment_date,
+                "appointment_time": appt.appointment_time,
+                "medical_service": appt.medical_service,
+                "reason": appt.reason,
+                "status": appt.status,
+            }
+            for appt, _, patient_user in rows
+        ],
     }
 
 
@@ -541,6 +626,13 @@ def UpdateAppointmentStatus(
             f"availability:doctor:{appointment.doctor_id}:{appointment.appointment_date}"
         )
 
+    _queue_status_email(
+        db=db,
+        appointment=appointment,
+        doctor_name=current_user.name,
+        new_status=new_status.value if hasattr(new_status, "value") else str(new_status),
+    )
+
     return {
         "message": f"Appointment status updated to {new_status}",
         "appointment": appointment,
@@ -599,6 +691,13 @@ def CancelDoctorAppointment(
 
     redis_service.delete_key(
         f"availability:doctor:{appointment.doctor_id}:{appointment.appointment_date}"
+    )
+
+    _queue_status_email(
+        db=db,
+        appointment=appointment,
+        doctor_name=current_user.name,
+        new_status=AppointmentStatus.CANCELLED.value,
     )
 
     return {

@@ -32,7 +32,10 @@ export const Logo = ({ light }) => (
   <span className={`logo ${light ? 'light' : ''}`}><span className="logo-mark"><Pulse /></span>Clinexa</span>
 );
 
-export const Status = ({ s }) => <span className={`pill ${s.toLowerCase()}`}><i />{s[0] + s.slice(1).toLowerCase()}</span>;
+export const Status = ({ s }) => {
+  const label = String(s || 'PENDING');
+  return <span className={`pill ${label.toLowerCase()}`}><i />{label[0] + label.slice(1).toLowerCase()}</span>;
+};
 export const Loading = () => <div className="skeleton" aria-busy="true"><span /><span /><span /></div>;
 
 export const Note = ({ icon: Icon, title, text, onRetry, children }) => (

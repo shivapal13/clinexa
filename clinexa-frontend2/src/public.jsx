@@ -90,8 +90,13 @@ export function Auth() {
       if (mode === 'register') await api.register({ name: f.name.trim(), email: f.email.trim(), password: f.password, role });
       const { access_token } = await api.login(f.email.trim(), f.password);
       tokenStore.set(access_token);
-      const detected = mode === 'register' ? role : await api.detectRole();
-      signIn({ email: f.email.trim(), role: detected, name: f.name.trim() || f.email.split('@')[0] });
+      const session = await api.detectSession();
+      signIn({
+        email: session.email || f.email.trim(),
+        role: session.role || (mode === 'register' ? role : 'Patient'),
+        name: session.name || f.name.trim() || f.email.split('@')[0],
+        is_admin: Boolean(session.is_admin),
+      });
     } catch (x) { tokenStore.clear(); setErr(x.message); } finally { setBusy(false); }
   };
 

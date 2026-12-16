@@ -20,7 +20,7 @@ async function req(path, { method = 'GET', body, form } = {}) {
     data = JSON.stringify(body);
   }
   const res = await fetch(BASE + path, { method, headers, body: data });
-  if (res.status === 401 && token) {
+  if (res.status === 401 && token && path !== '/login') {
     tokenStore.clear();
     window.location.href = '/login';
   }
@@ -42,13 +42,29 @@ const profilePath = (role) => (role === 'Doctor' ? '/doctor/profile/' : '/patien
 export const api = {
   login: (email, password) => req('/login', { method: 'POST', form: { username: email, password } }),
   register: (b) => req('/register', { method: 'POST', body: b }),
-  // The API has no "who am I" endpoint: a doctor gets 403 on the patient profile route.
-  detectRole: async () => {
+  getMe: () => req('/me'),
+  // Resolves authenticated user metadata via /me, falling back safely if an older backend is running.
+  detectSession: async () => {
+    try {
+      return await req('/me');
+    } catch (e) {
+      if (e.status !== 404) throw e;
+    }
+
     try {
       await req('/patient/profile/');
-      return 'Patient';
+      return { role: 'Patient' };
     } catch (e) {
-      if (e.status === 403) return 'Doctor';
+      if (e.status === 404) return { role: 'Patient' };
+      if (e.status !== 403) throw e;
+    }
+
+    try {
+      await req('/doctor/profile/');
+      return { role: 'Doctor' };
+    } catch (e) {
+      if (e.status === 404) return { role: 'Doctor' };
+      if (e.status === 403) return { role: 'Admin', is_admin: true };
       throw e;
     }
   },
@@ -59,18 +75,19 @@ export const api = {
   // Patient flows
   getAvailableSlots: (doctorId, date) => req(`/doctors/${doctorId}/available-slots?target_date=${date}`),
   bookAppointment: (b) => req('/appointments/', { method: 'POST', body: b }),
-  getPatientAppointments: (view, page = 1) =>
-    req(`/appointments/patient?page=${page}&page_size=10${view ? `&view=${view}` : ''}`),
+  getPatientAppointments: (view, page = 1, pageSize = 50) =>
+    req(`/appointments/patient?page=${page}&page_size=${pageSize}${view ? `&view=${view}` : ''}`),
   cancelPatientAppointment: (id) => req(`/appointments/${id}/cancel`, { method: 'PATCH' }),
   rescheduleAppointment: (id, b) => req(`/appointments/${id}`, { method: 'PATCH', body: b }),
   searchDoctors: (name) => req(`/doctor/profile/search/name/${encodeURIComponent(name)}`),
+  searchDoctorsBySpecialisation: (spec) => req(`/doctor/profile/search/specialisation/${encodeURIComponent(spec)}`),
   getDoctorById: (id) => req(`/doctor/profile/${id}`),
   getPatientRecords: () => req('/medicalreport/patient'),
   getPatientPrescriptions: () => req('/prescription/patient'),
 
   // Doctor flows
-  getDoctorAppointments: (status, date, page = 1) => {
-    const params = new URLSearchParams({ page, page_size: 10 });
+  getDoctorAppointments: (status, date, page = 1, pageSize = 100) => {
+    const params = new URLSearchParams({ page, page_size: pageSize });
     if (status) params.set('status', status);
     if (date) params.set('appointment_date', date);
     return req(`/appointments/doctor?${params}`);

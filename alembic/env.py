@@ -11,10 +11,14 @@ from app.core.enums import AppointmentStatus
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
+db_url = settings.DATABASE_URL
+if db_url.startswith("postgres://"):
+    db_url = db_url.replace("postgres://", "postgresql://", 1)
+
 config = context.config
 config.set_main_option(
     'sqlalchemy.url',
-    settings.DATABASE_URL.replace("%","%%")
+    db_url.replace("%", "%%")
 )
 
 # Interpret the config file for Python logging.

@@ -11,9 +11,12 @@ function Shell() {
   const { user, profile, isAdmin, signOut } = useApp();
   const nav = useNavigate();
   const doctor = user.role === 'Doctor';
-  const items = doctor
-    ? [['/', 'Appointments', CalendarDays, true], ['/profile', 'Profile', User]]
-    : [['/', 'Overview', LayoutDashboard, true], ['/doctors', 'Doctors', Stethoscope], ['/appointments', 'Visits', CalendarDays], ['/records', 'Records', FileText], ['/profile', 'Profile', User]];
+  const adminOnly = user.role === 'Admin';
+  const items = adminOnly
+    ? []
+    : doctor
+      ? [['/', 'Appointments', CalendarDays, true], ['/profile', 'Profile', User]]
+      : [['/', 'Overview', LayoutDashboard, true], ['/doctors', 'Doctors', Stethoscope], ['/appointments', 'Visits', CalendarDays], ['/records', 'Records', FileText], ['/profile', 'Profile', User]];
   if (isAdmin) items.push(['/admin/doctors', 'Doctor setup', ShieldCheck]);
   return (
     <div className="app">
@@ -29,7 +32,7 @@ function Shell() {
           <p>Appointments, notes and prescriptions in one secure place.</p>
         </div>
         <div className="me">
-          <div className="avatar">{user.name[0]?.toUpperCase()}</div>
+          <div className="avatar">{user?.name?.[0]?.toUpperCase() || '?'}</div>
           <div><b>{user.name}</b><small>{user.role}</small></div>
           <button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut size={18} /></button>
         </div>
@@ -38,7 +41,7 @@ function Shell() {
         <div className="topbar">
           <div className="topbar-copy"><span><Sparkles size={15} /> A healthier day starts here</span></div>
           <div className="topbar-actions">
-            {!doctor && (
+            {user.role === 'Patient' && (
               <form className="tsearch" onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.target).get('q').trim(); if (q) nav(`/doctors?q=${encodeURIComponent(q)}`); }}>
                 <Search size={18} /><input name="q" placeholder="Search doctors or specialities" aria-label="Search doctors" />
               </form>
@@ -46,7 +49,7 @@ function Shell() {
             <div className="top-date"><small>Today</small><b>{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</b></div>
           </div>
         </div>
-        {profile === null && (
+        {!adminOnly && profile === null && (
           <div className="banner">
             <span>{doctor ? 'Add your profile so patients can find and book you.' : 'Complete your profile before booking your first appointment.'}</span>
             <Link to="/profile">Complete profile</Link>
@@ -65,8 +68,11 @@ export default function App() {
   const [toast, setToast] = useState('');
   const notify = useCallback((m) => { setToast(m); setTimeout(() => setToast(''), 3200); }, []);
   const loadProfile = useCallback(async () => {
-    if (!user) return;
-    try { setProfile(await api.profile(user.role)); } catch (e) { setProfile(e.status === 404 ? null : undefined); }
+    if (!user || (user.role !== 'Patient' && user.role !== 'Doctor')) {
+      setProfile(undefined);
+      return;
+    }
+    try { setProfile(await api.getProfile(user.role)); } catch (e) { setProfile(e.status === 404 ? null : undefined); }
   }, [user]);
   useEffect(() => { loadProfile(); }, [loadProfile]);
   useEffect(() => {
@@ -76,7 +82,7 @@ export default function App() {
     }
     let active = true;
     setIsAdmin(null);
-    api.adminAccess()
+    api.getAdminAccess()
       .then(({ is_admin }) => { if (active) setIsAdmin(is_admin); })
       .catch((error) => {
         if (!active) return;
@@ -88,16 +94,22 @@ export default function App() {
   const signIn = (u) => { localStorage.setItem('clinexa_user', JSON.stringify(u)); setUser(u); };
   const signOut = () => { tokenStore.clear(); setUser(null); setProfile(undefined); setIsAdmin(false); };
 
+  const homeElement = user?.role === 'Doctor'
+    ? <DoctorHome />
+    : user?.role === 'Admin'
+      ? <Navigate to="/admin/doctors" replace />
+      : <Overview />;
+
   return (
     <Ctx.Provider value={{ user, profile, isAdmin, loadProfile, notify, signIn, signOut }}>
       {user ? (
         <Routes>
           <Route element={<Shell />}>
-            <Route index element={user.role === 'Doctor' ? <DoctorHome /> : <Overview />} />
-            <Route path="doctors" element={<Doctors />} />
-            <Route path="appointments" element={user.role === 'Doctor' ? <DoctorHome /> : <Appointments />} />
-            <Route path="records" element={<Records />} />
-            <Route path="profile" element={<Profile />} />
+            <Route index element={homeElement} />
+            <Route path="doctors" element={user.role === 'Patient' ? <Doctors /> : <Navigate to="/" replace />} />
+            <Route path="appointments" element={user.role === 'Doctor' ? <DoctorHome /> : user.role === 'Patient' ? <Appointments /> : <Navigate to="/" replace />} />
+            <Route path="records" element={user.role === 'Patient' ? <Records /> : <Navigate to="/" replace />} />
+            <Route path="profile" element={user.role === 'Admin' ? <Navigate to="/admin/doctors" replace /> : <Profile />} />
             <Route path="admin/doctors" element={isAdmin === null ? <Loading /> : isAdmin ? <AddDoctorProfile /> : <Navigate to="/" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

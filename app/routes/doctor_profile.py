@@ -284,6 +284,7 @@ def UpdateDoctorProfile(
 
     changes = update_data.model_dump(exclude_unset=True)
     license_changed = False
+    was_rejected = doctor_data.verification_status == "REJECTED"
     if "license_number" in changes:
         if changes["license_number"] is None:
             raise HTTPException(
@@ -291,15 +292,16 @@ def UpdateDoctorProfile(
                 detail="Professional license number cannot be removed",
             )
         license_changed = changes["license_number"] != doctor_data.license_number
-        if license_changed:
-            doctor_data.verification_status = "PENDING"
+
+    if license_changed or (was_rejected and changes):
+        doctor_data.verification_status = "PENDING"
 
     for key, value in changes.items():
         setattr(doctor_data, key, value)
 
     db.commit()
     redis_service.delete_key(f"doctor:profile:{doctor_data.doctor_id}")
-    if license_changed:
+    if license_changed or (was_rejected and changes):
         redis_service.delete_pattern(
             f"availability:doctor:{doctor_data.doctor_id}:*"
         )
@@ -354,6 +356,21 @@ def DeleteDoctorProfile(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _serialize_doctor_search(
+    doctor: doctor_model.Doctor, account: user.User
+) -> dict:
+    return {
+        "doctor_id": doctor.doctor_id,
+        "doctor_name": account.name,
+        "specialisation": doctor.specialisation,
+        "experience": doctor.experience,
+        "fees": doctor.fees,
+        "city": doctor.city,
+        "hospital_name": doctor.hospital_name,
+        "verification_status": doctor.verification_status,
+    }
+
+
 # ---------------------------------------------------------------------------
 # GET /doctor/profile/{id}  — patient looks up a doctor by doctor_id
 # ---------------------------------------------------------------------------
@@ -369,23 +386,25 @@ def GetDoctorById(
     # Check cache FIRST before querying database
     cache_key = f"doctor:profile:{id}"
     cached = redis_service.get_json(cache_key)
-    if cached:
+    if cached and "doctor_name" in cached:
         return cached
 
-    doctor_data = (
-        db.query(doctor_model.Doctor)
+    row = (
+        db.query(doctor_model.Doctor, user.User)
+        .join(user.User, doctor_model.Doctor.user_id == user.User.id)
         .filter(
             doctor_model.Doctor.doctor_id == id,
             doctor_model.Doctor.verification_status == "VERIFIED",
         )
         .first()
     )
-    if doctor_data is None:
+    if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Doctor not found"
         )
 
-    response = doctor_schema.DoctorSearchResponse.model_validate(doctor_data).model_dump()
+    doctor_data, account = row
+    response = _serialize_doctor_search(doctor_data, account)
     redis_service.set_json(cache_key, response, ttl=300)
 
     return response
@@ -406,8 +425,8 @@ def SearchDoctorBySpecialisation(
     if current_user.role != "Patient":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed")
 
-    doctors = (
-        db.query(doctor_model.Doctor)
+    rows = (
+        db.query(doctor_model.Doctor, user.User)
         .join(user.User, doctor_model.Doctor.user_id == user.User.id)
         .filter(
             doctor_model.Doctor.specialisation.ilike(f"%{specialisation}%"),
@@ -415,10 +434,10 @@ def SearchDoctorBySpecialisation(
         )
         .all()
     )
-    if not doctors:
+    if not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
-    return doctors
+    return [_serialize_doctor_search(doc, acct) for doc, acct in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -436,8 +455,8 @@ def SearchDoctorByName(
     if current_user.role != "Patient":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed")
 
-    doctors = (
-        db.query(doctor_model.Doctor)
+    rows = (
+        db.query(doctor_model.Doctor, user.User)
         .join(user.User, doctor_model.Doctor.user_id == user.User.id)
         .filter(
             user.User.name.ilike(f"%{name}%"),
@@ -445,7 +464,7 @@ def SearchDoctorByName(
         )
         .all()
     )
-    if not doctors:
+    if not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
-    return doctors
+    return [_serialize_doctor_search(doc, acct) for doc, acct in rows]
